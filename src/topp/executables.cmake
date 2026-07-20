@@ -28,6 +28,7 @@ openms_topp_tool(DecoyDatabase                    "File Filtering, Extraction an
 openms_topp_tool(Decharger                        "Quantitation")
 openms_topp_tool(DeMeanderize                     "Misc")
 openms_topp_tool(DIAuditor                        "Quality Control")
+openms_topp_tool(DIAPseudoSpectra                 "Targeted Experiments and OpenSWATH")
 openms_topp_tool(Digestor                         "Identification Processing")
 openms_topp_tool(DigestorMotif                    "Identification Processing")
 openms_topp_tool(DTAExtractor                     "File Filtering, Extraction and Merging")
