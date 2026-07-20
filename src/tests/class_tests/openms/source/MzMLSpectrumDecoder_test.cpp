@@ -622,6 +622,111 @@ START_SECTION(( void domParseChromatogram(const std::string& in, OpenMS::Interfa
 }
 END_SECTION
 
+// MS level, RT and precursor come back from the spectrum block itself, so a
+// caller using an indexed reader need not parse the whole file first.
+START_SECTION(([EXTRA] void domParseSpectrum(const std::string& in, MSSpectrum& s) -- metadata))
+{
+  ptr = new MzMLSpectrumDecoder();
+  std::string testString = MULTI_LINE_STRING(
+      <spectrum index="4" id="controllerType=0 controllerNumber=1 scan=5" defaultArrayLength="2">
+        <cvParam cvRef="MS" accession="MS:1000511" name="ms level" value="2"/>
+        <scanList count="1">
+          <scan>
+            <cvParam cvRef="MS" accession="MS:1000016" name="scan start time" value="2.5" unitAccession="UO:0000031" unitName="minute" unitCvRef="UO"/>
+          </scan>
+        </scanList>
+        <precursorList count="1">
+          <precursor spectrumRef="controllerType=0 controllerNumber=1 scan=4">
+            <isolationWindow>
+              <cvParam cvRef="MS" accession="MS:1000827" name="isolation window target m/z" value="445.25" unitAccession="MS:1000040" unitName="m/z" unitCvRef="MS"/>
+              <cvParam cvRef="MS" accession="MS:1000828" name="isolation window lower offset" value="1.5" unitAccession="MS:1000040" unitName="m/z" unitCvRef="MS"/>
+              <cvParam cvRef="MS" accession="MS:1000829" name="isolation window upper offset" value="2.5" unitAccession="MS:1000040" unitName="m/z" unitCvRef="MS"/>
+            </isolationWindow>
+            <selectedIonList count="1">
+              <selectedIon>
+                <cvParam cvRef="MS" accession="MS:1000744" name="selected ion m/z" value="445.34" unitAccession="MS:1000040" unitName="m/z" unitCvRef="MS"/>
+                <cvParam cvRef="MS" accession="MS:1000041" name="charge state" value="3"/>
+                <cvParam cvRef="MS" accession="MS:1000042" name="peak intensity" value="12345" unitAccession="MS:1000131" unitName="number of detector counts" unitCvRef="MS"/>
+              </selectedIon>
+            </selectedIonList>
+          </precursor>
+        </precursorList>
+        <binaryDataArrayList count="2">
+          <binaryDataArray encodedLength="24">
+            <cvParam cvRef="MS" accession="MS:1000523" name="64-bit float" value=""/>
+            <cvParam cvRef="MS" accession="MS:1000576" name="no compression" value=""/>
+            <cvParam cvRef="MS" accession="MS:1000514" name="m/z array" unitAccession="MS:1000040" unitName="m/z" unitCvRef="MS"/>
+            <binary>AAAAAAAA8D8AAAAAAAAAQA==</binary>
+          </binaryDataArray>
+          <binaryDataArray encodedLength="24">
+            <cvParam cvRef="MS" accession="MS:1000523" name="64-bit float" value=""/>
+            <cvParam cvRef="MS" accession="MS:1000576" name="no compression" value=""/>
+            <cvParam cvRef="MS" accession="MS:1000515" name="intensity array" value="" unitAccession="MS:1000131" unitName="number of detector counts" unitCvRef="MS"/>
+            <binary>AAAAAAAAAEAAAAAAAAAIQA==</binary>
+          </binaryDataArray>
+        </binaryDataArrayList>
+      </spectrum>
+  );
+
+  MSSpectrum s;
+  ptr->domParseSpectrum(testString, s);
+
+  TEST_EQUAL(s.size(), 2)
+  TEST_EQUAL(s.getMSLevel(), 2)
+  // stated in minutes, kept in seconds
+  TEST_REAL_SIMILAR(s.getRT(), 150.0)
+
+  TEST_EQUAL(s.getPrecursors().size(), 1)
+  // the selected ion wins over the isolation window target, which is preserved
+  TEST_REAL_SIMILAR(s.getPrecursors()[0].getMZ(), 445.34)
+  TEST_EQUAL(s.getPrecursors()[0].getCharge(), 3)
+  TEST_REAL_SIMILAR(s.getPrecursors()[0].getIntensity(), 12345)
+  TEST_REAL_SIMILAR(s.getPrecursors()[0].getIsolationWindowLowerOffset(), 1.5)
+  TEST_REAL_SIMILAR(s.getPrecursors()[0].getIsolationWindowUpperOffset(), 2.5)
+  TEST_EQUAL(s.getPrecursors()[0].metaValueExists("isolation window target m/z"), true)
+  delete ptr;
+}
+END_SECTION
+
+// An MS1 block has no precursorList and must not acquire a phantom precursor.
+START_SECTION(([EXTRA] void domParseSpectrum(const std::string& in, MSSpectrum& s) -- MS1 metadata))
+{
+  ptr = new MzMLSpectrumDecoder();
+  std::string testString = MULTI_LINE_STRING(
+      <spectrum index="0" id="index=0" defaultArrayLength="2">
+        <cvParam cvRef="MS" accession="MS:1000511" name="ms level" value="1"/>
+        <scanList count="1">
+          <scan>
+            <cvParam cvRef="MS" accession="MS:1000016" name="scan start time" value="7.25" unitAccession="UO:0000010" unitName="second" unitCvRef="UO"/>
+          </scan>
+        </scanList>
+        <binaryDataArrayList count="2">
+          <binaryDataArray encodedLength="24">
+            <cvParam cvRef="MS" accession="MS:1000523" name="64-bit float" value=""/>
+            <cvParam cvRef="MS" accession="MS:1000576" name="no compression" value=""/>
+            <cvParam cvRef="MS" accession="MS:1000514" name="m/z array" unitAccession="MS:1000040" unitName="m/z" unitCvRef="MS"/>
+            <binary>AAAAAAAA8D8AAAAAAAAAQA==</binary>
+          </binaryDataArray>
+          <binaryDataArray encodedLength="24">
+            <cvParam cvRef="MS" accession="MS:1000523" name="64-bit float" value=""/>
+            <cvParam cvRef="MS" accession="MS:1000576" name="no compression" value=""/>
+            <cvParam cvRef="MS" accession="MS:1000515" name="intensity array" value="" unitAccession="MS:1000131" unitName="number of detector counts" unitCvRef="MS"/>
+            <binary>AAAAAAAAAEAAAAAAAAAIQA==</binary>
+          </binaryDataArray>
+        </binaryDataArrayList>
+      </spectrum>
+  );
+
+  MSSpectrum s;
+  ptr->domParseSpectrum(testString, s);
+
+  TEST_EQUAL(s.getMSLevel(), 1)
+  TEST_REAL_SIMILAR(s.getRT(), 7.25)   // already seconds
+  TEST_EQUAL(s.getPrecursors().empty(), true)
+  delete ptr;
+}
+END_SECTION
+
 /////////////////////////////////////////////////////////////
 /////////////////////////////////////////////////////////////
 END_TEST

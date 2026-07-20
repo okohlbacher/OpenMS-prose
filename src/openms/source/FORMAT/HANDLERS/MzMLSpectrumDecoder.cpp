@@ -8,6 +8,8 @@
 
 #include <OpenMS/FORMAT/HANDLERS/MzMLSpectrumDecoder.h>
 #include <OpenMS/FORMAT/HANDLERS/XMLHandler.h>
+#include <OpenMS/KERNEL/MSSpectrum.h>
+#include <OpenMS/METADATA/Precursor.h>
 
 #include <xercesc/framework/MemBufInputSource.hpp>
 #include <xercesc/parsers/XercesDOMParser.hpp>
@@ -522,7 +524,119 @@ namespace OpenMS
     }
   }
 
-  std::string MzMLSpectrumDecoder::domParseString_(const std::string& in, std::vector<BinaryData>& data)
+  void MzMLSpectrumDecoder::handleSpectrumMetadata_(xercesc::DOMNode* root_node, MSSpectrum& s)
+  {
+    // Taken as DOMNode* so the header needs only DOMNode.hpp, as
+    // handleBinaryDataArray_ does.
+    const auto* root = dynamic_cast<const xercesc::DOMElement*>(root_node);
+
+    static const XMLCh* TAG_cvParam = CONST_XMLCH("cvParam");
+    static const XMLCh* TAG_accession = CONST_XMLCH("accession");
+    static const XMLCh* TAG_value = CONST_XMLCH("value");
+    static const XMLCh* TAG_unitAccession = CONST_XMLCH("unitAccession");
+    static const XMLCh* TAG_scanList = CONST_XMLCH("scanList");
+    static const XMLCh* TAG_scan = CONST_XMLCH("scan");
+    static const XMLCh* TAG_precursorList = CONST_XMLCH("precursorList");
+    static const XMLCh* TAG_precursor = CONST_XMLCH("precursor");
+    static const XMLCh* TAG_isolationWindow = CONST_XMLCH("isolationWindow");
+    static const XMLCh* TAG_selectedIonList = CONST_XMLCH("selectedIonList");
+    static const XMLCh* TAG_selectedIon = CONST_XMLCH("selectedIon");
+
+    if (root == nullptr) return;
+    OpenMS::Internal::StringManager sm;
+
+    // Direct element children only. Deliberately NOT getElementsByTagName(),
+    // which searches every descendant: an "ms level" cvParam belongs to the
+    // spectrum, and a cvParam nested inside a precursor must not be read as one.
+    auto kids = [](const xercesc::DOMElement* parent, const XMLCh* tag)
+    {
+      std::vector<const xercesc::DOMElement*> out;
+      if (parent == nullptr) return out;
+      for (xercesc::DOMNode* n = parent->getFirstChild(); n != nullptr; n = n->getNextSibling())
+      {
+        if (n->getNodeType() != xercesc::DOMNode::ELEMENT_NODE) continue;
+        const auto* e = dynamic_cast<const xercesc::DOMElement*>(n);
+        if (e != nullptr && xercesc::XMLString::equals(e->getTagName(), tag)) out.push_back(e);
+      }
+      return out;
+    };
+    auto firstKid = [&kids](const xercesc::DOMElement* parent, const XMLCh* tag) -> const xercesc::DOMElement*
+    {
+      const auto v = kids(parent, tag);
+      return v.empty() ? nullptr : v.front();
+    };
+
+    // ------------------------------------------------ ms level, on the spectrum itself
+    for (const auto* cv : kids(root, TAG_cvParam))
+    {
+      if (String(sm.convert(cv->getAttribute(TAG_accession))) == "MS:1000511")
+      {
+        s.setMSLevel(String(sm.convert(cv->getAttribute(TAG_value))).toInt());
+      }
+    }
+
+    // ------------------------------------------------ retention time, from the first scan
+    if (const auto* scan = firstKid(firstKid(root, TAG_scanList), TAG_scan))
+    {
+      for (const auto* cv : kids(scan, TAG_cvParam))
+      {
+        if (String(sm.convert(cv->getAttribute(TAG_accession))) != "MS:1000016") continue;
+        const double v = String(sm.convert(cv->getAttribute(TAG_value))).toDouble();
+        // OpenMS keeps RT in seconds; mzML is allowed to state minutes.
+        const String unit = sm.convert(cv->getAttribute(TAG_unitAccession));
+        s.setRT(unit == "UO:0000031" ? 60.0 * v : v);
+      }
+    }
+
+    // ------------------------------------------------ precursors
+    std::vector<Precursor> precursors;
+    for (const auto* pc : kids(firstKid(root, TAG_precursorList), TAG_precursor))
+    {
+      Precursor p;
+      double isolation_target = 0.0;
+      bool have_isolation_target = false;
+
+      if (const auto* iw = firstKid(pc, TAG_isolationWindow))
+      {
+        for (const auto* cv : kids(iw, TAG_cvParam))
+        {
+          const String acc = sm.convert(cv->getAttribute(TAG_accession));
+          const double v = String(sm.convert(cv->getAttribute(TAG_value))).toDouble();
+          if (acc == "MS:1000827") { isolation_target = v; have_isolation_target = true; p.setMZ(v); }
+          else if (acc == "MS:1000828") { p.setIsolationWindowLowerOffset(v); }
+          else if (acc == "MS:1000829") { p.setIsolationWindowUpperOffset(v); }
+        }
+      }
+
+      // Only the first selectedIon is read, as MzMLHandler also does.
+      if (const auto* si = firstKid(firstKid(pc, TAG_selectedIonList), TAG_selectedIon))
+      {
+        for (const auto* cv : kids(si, TAG_cvParam))
+        {
+          const String acc = sm.convert(cv->getAttribute(TAG_accession));
+          const String val = sm.convert(cv->getAttribute(TAG_value));
+          if (acc == "MS:1000744") // selected ion m/z
+          {
+            const double this_mz = val.toDouble();
+            if (!have_isolation_target || this_mz != isolation_target)
+            {
+              // PeakFileOptions defaults to precursor_mz_selected_ion_ = true, so the
+              // selected ion wins and the window target is kept as a meta value.
+              if (have_isolation_target) { p.setMetaValue("isolation window target m/z", isolation_target); }
+              p.setMZ(this_mz);
+            }
+          }
+          else if (acc == "MS:1000041") { p.setCharge(val.toInt()); }
+          else if (acc == "MS:1000042") { p.setIntensity(val.toDouble()); }
+        }
+      }
+      precursors.push_back(p);
+    }
+    if (!precursors.empty()) { s.setPrecursors(precursors); }
+  }
+
+  std::string MzMLSpectrumDecoder::domParseString_(const std::string& in, std::vector<BinaryData>& data,
+                                                   MSSpectrum* meta)
   {
     // PRECONDITON is below (since we first need to do XML parsing before validating)
     // initializer list of XMLCh (= usually some type that fits utf16) from ASCII chars
@@ -569,6 +683,10 @@ namespace OpenMS
     OpenMS::Internal::StringManager sm;
     std::string id = sm.convert(elementRoot->getAttribute(id_tag));
 
+    // The DOM built above already contains the spectrum's metadata; harvest it
+    // here rather than making the caller parse the whole file a second time.
+    if (meta != nullptr) { handleSpectrumMetadata_(elementRoot, *meta); }
+
     // Extract the binaryDataArray elements (there may be multiple) and process them
     xercesc::DOMNodeList* li = elementRoot->getElementsByTagName(binary_data_array_tag);
     for (Size i = 0; i < li->getLength(); i++)
@@ -593,7 +711,7 @@ namespace OpenMS
   void MzMLSpectrumDecoder::domParseSpectrum(const std::string& in, MSSpectrum& s)
   {
     std::vector<BinaryData> data;
-    std::string id = domParseString_(in, data);
+    std::string id = domParseString_(in, data, &s);
     decodeBinaryDataMSSpectrum_(data, s);
     s.setNativeID(id);
   }

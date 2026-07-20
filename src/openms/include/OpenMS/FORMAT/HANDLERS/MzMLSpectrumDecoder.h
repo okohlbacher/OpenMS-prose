@@ -87,11 +87,33 @@ namespace OpenMS
 
       @param[in] in Input string containing the raw XML
       @param[in] data Binary data extracted from the string
+      @param[out] meta If not null, spectrum metadata is also read from the same
+        DOM (see handleSpectrumMetadata_).
 
       @pre in must have \<spectrum\> or \<chromatogram\> as root element.
 
     */
-    std::string domParseString_(const std::string& in, std::vector<BinaryData>& data);
+    std::string domParseString_(const std::string& in, std::vector<BinaryData>& data,
+                                MSSpectrum* meta = nullptr);
+
+    /**
+      @brief Read spectrum metadata out of an already-parsed \<spectrum\> element.
+
+      Fills MS level, retention time and the precursor list. These are present in
+      the very DOM that domParseString_() builds to reach the binary arrays, so
+      reading them costs one extra walk of a small element tree and no additional
+      I/O or parsing.
+
+      Semantics follow MzMLHandler for the default PeakFileOptions: the precursor
+      m/z is taken from the isolation window target and then overwritten by the
+      selected ion m/z when the two differ, with the isolation window target kept
+      as the meta value "isolation window target m/z". Only the first selectedIon
+      of each precursor is read, as MzMLHandler also does.
+
+      @param[in] root The \<spectrum\> element
+      @param[out] s Spectrum whose settings are filled
+    */
+    static void handleSpectrumMetadata_(xercesc::DOMNode* root, MSSpectrum& s);
 
   public:
 
