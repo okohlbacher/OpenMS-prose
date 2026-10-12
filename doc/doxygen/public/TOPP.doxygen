@@ -151,6 +151,7 @@
   - @subpage TOPP_AssayGeneratorMetabo - Generates an assay library using DDA data (Metabolomics).
   - @subpage TOPP_AssayGeneratorMetaboSirius - Generates an assay library using SIRIUS project directory (Metabolomics).
   - @subpage TOPP_ClusterMassTracesByPrecursor - Identifies precursor mass traces and tries to correlate them with fragment ion mass traces in SWATH maps.
+  - @subpage TOPP_DIAPseudoSpectra - Extracts pseudo-MS/MS (pseudo-DDA) spectra from diaPASEF (ion-mobility DIA) data.
   - @subpage TOPP_MRMMapper - MRMMapper maps measured chromatograms (mzML) and the transitions used (TraML).
   - @subpage TOPP_MRMPairFinder - Evaluates labeled pair ratios on MRM features.
   - @subpage TOPP_MRMTransitionGroupPicker - Picks peaks in MRM chromatograms.
