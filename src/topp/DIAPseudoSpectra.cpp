@@ -6,6 +6,7 @@
 // $Authors: OpenMS-DIAtracer project $
 // --------------------------------------------------------------------------
 
+#include <OpenMS/DATASTRUCTURES/StringUtils.h>
 #include <OpenMS/APPLICATIONS/TOPPBase.h>
 
 #include <OpenMS/FORMAT/FileHandler.h>
@@ -566,7 +567,7 @@ registerIntOption_("trace:frame_aggregation_ms1_n", "<n>", 1, "[cross-frame] Sam
   /// window that would otherwise stay resident through the valley-splitting peak. [compact]
   vector<Trace> detectTraces_(PeakMap& map, double delta_im, double noise,
                               double snr, double min_len, double min_sample_rate, double max_len,
-                              double split_valleys, String* span_log = nullptr, int bands = 1)
+                              double split_valleys, std::string* span_log = nullptr, int bands = 1)
   {
     MassTraceDetection mtd;
     mtd.setLogType(ProgressLogger::NONE); // quiet + thread-safe (called from the parallel window loop)
@@ -691,8 +692,8 @@ registerIntOption_("trace:frame_aggregation_ms1_n", "<n>", 1, "[cross-frame] Sam
       }
       if (!out.empty())
       {
-        if (span_log) *span_log += " | valley-split " + String(n_in) + " -> " + String(out.size())
-                                 + " traces (" + String((int)(1000.0 * out.size() / n_in) / 10.0) + "%)";
+        if (span_log) *span_log += " | valley-split " + StringUtils::toStr(n_in) + " -> " + StringUtils::toStr(out.size())
+                                 + " traces (" + StringUtils::toStr((int)(1000.0 * out.size() / n_in) / 10.0) + "%)";
         mts.swap(out);
       }
     }
@@ -711,9 +712,9 @@ registerIntOption_("trace:frame_aggregation_ms1_n", "<n>", 1, "[cross-frame] Sam
       sort(spans.begin(), spans.end());
       size_t n = spans.size();
       size_t over45 = spans.end() - lower_bound(spans.begin(), spans.end(), 45.0);
-      if (span_log) *span_log = "traces=" + String(n) + " span_s median=" + String(spans[n/2])
-                      + " p90=" + String(spans[(size_t)(0.9*n)]) + " max=" + String(spans.back())
-                      + " frac>45s=" + String((int)(1000.0*over45/n)/10.0) + "%";
+      if (span_log) *span_log = "traces=" + StringUtils::toStr(n) + " span_s median=" + StringUtils::toStr(spans[n/2])
+                      + " p90=" + StringUtils::toStr(spans[(size_t)(0.9*n)]) + " max=" + StringUtils::toStr(spans.back())
+                      + " frac>45s=" + StringUtils::toStr((int)(1000.0*over45/n)/10.0) + "%";
     }
     vector<Trace> out;
     out.reserve(mts.size());
@@ -1115,8 +1116,8 @@ registerIntOption_("trace:frame_aggregation_ms1_n", "<n>", 1, "[cross-frame] Sam
 
   ExitCodes main_(int, const char**) override
   {
-    const String in = getStringOption_("in");
-    const String out = getStringOption_("out");
+    const std::string in = getStringOption_("in");
+    const std::string out = getStringOption_("out");
     const double delta_im = getDoubleOption_("gate:delta_im");
     const double delta_rt = getDoubleOption_("gate:delta_rt");
     const double min_corr = getDoubleOption_("gate:min_correlation");
@@ -1138,6 +1139,7 @@ registerIntOption_("trace:frame_aggregation_ms1_n", "<n>", 1, "[cross-frame] Sam
     const bool stream_load = getFlag_("perf:stream_load");
     bool streamed = false;
 
+#ifdef WITH_OPENTIMS
     if (stream_load)
     {
       // [stream] frame-by-frame: pick + compact on arrival, never hold the whole run.
@@ -1155,17 +1157,23 @@ registerIntOption_("trace:frame_aggregation_ms1_n", "<n>", 1, "[cross-frame] Sam
       {
         BrukerTimsFile().loadDIAStreaming(in, consumer, cfg);
         streamed = true;
-        writeLogInfo_("[stream] frame-by-frame load done: " + String(consumer.frames_seen)
-                      + " frames, MS1 " + String(ms1_map.size()) + ", windows "
-                      + String(ms2_by_window.size()) + " (native ms2_neighbors="
-                      + String(cfg.dia_ms2_n_neighbors) + ")" + clk_() + rss_());
+        writeLogInfo_("[stream] frame-by-frame load done: " + StringUtils::toStr(consumer.frames_seen)
+                      + " frames, MS1 " + StringUtils::toStr(ms1_map.size()) + ", windows "
+                      + StringUtils::toStr(ms2_by_window.size()) + " (native ms2_neighbors="
+                      + StringUtils::toStr(cfg.dia_ms2_n_neighbors) + ")" + clk_() + rss_());
       }
       catch (const Exception::BaseException& e)
       {
-        writeLogWarn_(String("[stream] streaming load failed (") + e.getName()
+        writeLogWarn_(StringUtils::toStr("[stream] streaming load failed (") + e.getName()
                       + "); falling back to loadExperiment. " + e.getMessage());
       }
     }
+#else
+    if (stream_load)
+    {
+      writeLogWarn_("[stream] perf:stream_load needs a build with WITH_OPENTIMS (Bruker .d reader); falling back to loadExperiment.");
+    }
+#endif
 
     if (!streamed)
       FileHandler().loadExperiment(in, exp, {FileTypes::MZML, FileTypes::MZPEAK, FileTypes::BRUKER_TDF}, log_type_);
@@ -1193,8 +1201,8 @@ registerIntOption_("trace:frame_aggregation_ms1_n", "<n>", 1, "[cross-frame] Sam
     // has its own copy -> the mutable ccs_warning_shown_ flag is not shared (a shared const picker
     // would be a real data race). pickIMCluster mutates only its own spectrum; distinct indices are
     // independent. [par-Crit-1]
-    writeLogInfo_("Loaded " + String(exp.size()) + " frames." + clk_() + rss_()); // raw residency peak? [mem]
-    writeLogInfo_("Peak-picking " + String(exp.size()) + " frames (OpenMP)...");
+    writeLogInfo_("Loaded " + StringUtils::toStr(exp.size()) + " frames." + clk_() + rss_()); // raw residency peak? [mem]
+    writeLogInfo_("Peak-picking " + StringUtils::toStr(exp.size()) + " frames (OpenMP)...");
     // Param is a deep-copy value type (mutable ParamNode root_, defaulted copy) so firstprivate
     // gives each thread a fully independent picker -> no refcount/COW race. pickIMCluster can throw
     // (e.g. unexpected IM format); an exception escaping an OMP region terminates the process, so
@@ -1243,14 +1251,14 @@ registerIntOption_("trace:frame_aggregation_ms1_n", "<n>", 1, "[cross-frame] Sam
       const size_t lost = cstat.no_im_array + cstat.size_mismatch + cstat.bad_mz + cstat.bad_im;
       if (lost)
       {
-        writeLogWarn_("[compact] DROPPED " + String(lost) + " peaks: no_im_array=" + String(cstat.no_im_array)
-                      + " size_mismatch=" + String(cstat.size_mismatch) + " bad_mz=" + String(cstat.bad_mz)
-                      + " bad_im=" + String(cstat.bad_im) + " (kept " + String(cstat.kept) + ") -- if this is"
+        writeLogWarn_("[compact] DROPPED " + StringUtils::toStr(lost) + " peaks: no_im_array=" + StringUtils::toStr(cstat.no_im_array)
+                      + " size_mismatch=" + StringUtils::toStr(cstat.size_mismatch) + " bad_mz=" + StringUtils::toStr(cstat.bad_mz)
+                      + " bad_im=" + StringUtils::toStr(cstat.bad_im) + " (kept " + StringUtils::toStr(cstat.kept) + ") -- if this is"
                       + " nonzero the compact store is NOT lossless and results differ from the old path.");
       }
-      writeLogInfo_("Split into MS1 + " + String(ms2_by_window.size()) + " windows (picked); compact store "
-                    + String(cb / (1024ULL * 1024ULL)) + " MB for " + String(cp) + " peaks (~"
-                    + String(cp ? (double)cb / cp : 0.0) + " B/peak)." + clk_() + rss_()); // [mem]
+      writeLogInfo_("Split into MS1 + " + StringUtils::toStr(ms2_by_window.size()) + " windows (picked); compact store "
+                    + StringUtils::toStr(cb / (1024ULL * 1024ULL)) + " MB for " + StringUtils::toStr(cp) + " peaks (~"
+                    + StringUtils::toStr(cp ? (double)cb / cp : 0.0) + " B/peak)." + clk_() + rss_()); // [mem]
     }
 
     if (ms1_map.empty())
@@ -1264,7 +1272,7 @@ registerIntOption_("trace:frame_aggregation_ms1_n", "<n>", 1, "[cross-frame] Sam
     //-------------------------------------------------------------
     const int agg_ms1 = getIntOption_("trace:frame_aggregation_ms1_n");
     ms1_map.sortSpectra();
-    if (agg_ms1 > 1) { aggregateFrames_(ms1_map, agg_ms1, mass_ppm, delta_im); writeLogInfo_("MS1 cross-frame aggregation N=" + String(agg_ms1) + rss_()); }
+    if (agg_ms1 > 1) { aggregateFrames_(ms1_map, agg_ms1, mass_ppm, delta_im); writeLogInfo_("MS1 cross-frame aggregation N=" + StringUtils::toStr(agg_ms1) + rss_()); }
     const double ms1_snr = getDoubleOption_("trace:ms1_chrom_peak_snr");
     const double ms2_snr = getDoubleOption_("trace:ms2_chrom_peak_snr");
     const double ms2_minlen = getDoubleOption_("trace:ms2_min_length_sec");
@@ -1272,15 +1280,15 @@ registerIntOption_("trace:frame_aggregation_ms1_n", "<n>", 1, "[cross-frame] Sam
     const double ms2_split = getDoubleOption_("trace:ms2_split_valleys");
     const double max_trace_len = getDoubleOption_("trace:max_trace_length_sec");
     const int agg_n = getIntOption_("trace:frame_aggregation_n");
-    String ms1_span;
+    std::string ms1_span;
     vector<Trace> ms1_traces = detectTraces_(ms1_map, delta_im, getDoubleOption_("trace:noise_threshold_int"),
                                              ms1_snr, getDoubleOption_("trace:min_length_sec"), getDoubleOption_("trace:ms1_min_sample_rate"), max_trace_len, getDoubleOption_("trace:ms1_split_valleys"), &ms1_span);
     writeLogInfo_("MS1 " + ms1_span);   // [merged-trace] measure, do not assume
     const double iso_im_tol = getDoubleOption_("charge:iso_im_tolerance");
     const double ms2_noise = getDoubleOption_("trace:ms2_noise_threshold_int");
-    writeLogInfo_("MS2 trace gate: apex > " + String(ms2_snr * ms2_noise) + " (snr " + String(ms2_snr)
-                  + " x noise " + String(ms2_noise) + "), membership > " + String(ms2_noise)
-                  + ", min_length " + String(ms2_minlen) + " s");
+    writeLogInfo_("MS2 trace gate: apex > " + StringUtils::toStr(ms2_snr * ms2_noise) + " (snr " + StringUtils::toStr(ms2_snr)
+                  + " x noise " + StringUtils::toStr(ms2_noise) + "), membership > " + StringUtils::toStr(ms2_noise)
+                  + ", min_length " + StringUtils::toStr(ms2_minlen) + " s");
     const bool env_scoring = (getStringOption_("charge:scoring") == "envelope");
     const double ambig_margin = getDoubleOption_("charge:ambiguity_margin");
     vector<Precursor_> precursors = inferPrecursors_(ms1_traces, max_charge, delta_rt, iso_im_tol,
@@ -1289,8 +1297,8 @@ registerIntOption_("trace:frame_aggregation_ms1_n", "<n>", 1, "[cross-frame] Sam
     {
       const size_t before = precursors.size();
       const size_t removed = dedupPrecursors_(precursors, ms1_traces, mass_ppm, delta_rt, delta_im);
-      writeLogInfo_("Precursor dedup: removed " + String(removed) + " of " + String(before)
-                    + " hypotheses (" + String((int)(1000.0 * removed / std::max<size_t>(before, 1)) / 10.0) + "%)");
+      writeLogInfo_("Precursor dedup: removed " + StringUtils::toStr(removed) + " of " + StringUtils::toStr(before)
+                    + " hypotheses (" + StringUtils::toStr((int)(1000.0 * removed / std::max<size_t>(before, 1)) / 10.0) + "%)");
     }
     // Emulate diaTracer, which assigns a charge to every precursor: give isotope-unsupported
     // precursors the default charge (0 = keep the strict isotope-only behavior and drop them).
@@ -1309,7 +1317,7 @@ registerIntOption_("trace:frame_aggregation_ms1_n", "<n>", 1, "[cross-frame] Sam
     // single number cannot say WHERE a precursor is lost: no MS1 trace at all, a trace that never
     // became a hypothesis, or a hypothesis that never produced a spectrum. Dump both upstream
     // stages so the loss can be attributed to one of them instead of guessed at.
-    const String ms1_dump = getStringOption_("diag:dump_ms1_tsv");
+    const std::string ms1_dump = getStringOption_("diag:dump_ms1_tsv");
     if (!ms1_dump.empty())
     {
       ofstream ft((ms1_dump + ".traces.tsv").c_str());
@@ -1323,8 +1331,8 @@ registerIntOption_("trace:frame_aggregation_ms1_n", "<n>", 1, "[cross-frame] Sam
         fp << pc.mono_mz << '\t' << pc.charge << '\t' << pc.rt << '\t' << pc.im << '\t'
            << (pc.guessed ? 1 : 0) << '\n';
       fp.close();
-      writeLogInfo_("MS1 funnel dump: " + String(ms1_traces.size()) + " traces, "
-                    + String(precursors.size()) + " precursors -> " + ms1_dump + ".{traces,precursors}.tsv");
+      writeLogInfo_("MS1 funnel dump: " + StringUtils::toStr(ms1_traces.size()) + " traces, "
+                    + StringUtils::toStr(precursors.size()) + " precursors -> " + ms1_dump + ".{traces,precursors}.tsv");
     }
     // sort precursors by mono m/z so each window can binary-search its members instead of
     // rescanning all ~1M precursors per window (total order for determinism). [code-review]
@@ -1353,10 +1361,10 @@ registerIntOption_("trace:frame_aggregation_ms1_n", "<n>", 1, "[cross-frame] Sam
           vector<pair<double, double>>().swap(ms1_traces[i].xic);
           ++freed;
         }
-      writeLogInfo_("Released XICs of " + String(freed) + " unreferenced MS1 traces." + rss_());
+      writeLogInfo_("Released XICs of " + StringUtils::toStr(freed) + " unreferenced MS1 traces." + rss_());
     }
-    writeLogInfo_(clk_() + " Detected " + String(ms1_traces.size()) + " MS1 traces -> " + String(precursors.size())
-                  + " precursor hypotheses (" + String(n_default) + " assigned default charge)." + rss_());
+    writeLogInfo_(clk_() + " Detected " + StringUtils::toStr(ms1_traces.size()) + " MS1 traces -> " + StringUtils::toStr(precursors.size())
+                  + " precursor hypotheses (" + StringUtils::toStr(n_default) + " assigned default charge)." + rss_());
     std::exception_ptr worker_err;
 
     //-------------------------------------------------------------
@@ -1397,9 +1405,9 @@ registerIntOption_("trace:frame_aggregation_ms1_n", "<n>", 1, "[cross-frame] Sam
     // outer loop over windows + inner loop over bands = two live levels
     if (n_bands > 1) omp_set_max_active_levels(2);
 #endif
-    writeLogInfo_("Parallelism: " + String(window_list.size()) + " windows x " + String(n_bands)
-                  + " m/z bands = " + String((int)window_list.size() * n_bands) + " trace units for "
-                  + String(n_threads) + " threads");
+    writeLogInfo_("Parallelism: " + StringUtils::toStr(window_list.size()) + " windows x " + StringUtils::toStr(n_bands)
+                  + " m/z bands = " + StringUtils::toStr((int)window_list.size() * n_bands) + " trace units for "
+                  + StringUtils::toStr(n_threads) + " threads");
     // [dyn-mem] Thread count is the UPPER bound; free RAM is the real one. A static cap either
     // wastes cores on a big machine or OOMs on a shared one, and this node is shared. Admit each
     // window only when its projected footprint fits in currently-free RAM, re-read from
@@ -1414,8 +1422,8 @@ registerIntOption_("trace:frame_aggregation_ms1_n", "<n>", 1, "[cross-frame] Sam
       size_t b = 0; for (const auto& f : fr) b += f.bytes();
       return (size_t)(b * 10.0) + (size_t)256 * 1024 * 1024;
     };
-    writeLogInfo_("Processing " + String(window_list.size()) + " isolation windows (OpenMP over windows, <="
-                  + String(n_conc) + " concurrent, admission bounded by " + String((int)(mem_frac * 100))
+    writeLogInfo_("Processing " + StringUtils::toStr(window_list.size()) + " isolation windows (OpenMP over windows, <="
+                  + StringUtils::toStr(n_conc) + " concurrent, admission bounded by " + StringUtils::toStr((int)(mem_frac * 100))
                   + "% of free RAM)..." + rss_());
 
     #pragma omp parallel for schedule(dynamic) num_threads(n_conc)
@@ -1446,13 +1454,13 @@ registerIntOption_("trace:frame_aggregation_ms1_n", "<n>", 1, "[cross-frame] Sam
         wmap.sortSpectra();
         // [cross-frame] sum adjacent cycles for THIS window before detecting fragment traces
         if (agg_n > 1) aggregateFrames_(wmap, agg_n, mass_ppm, delta_im);
-        String ms2_span;
+        std::string ms2_span;
         vector<Trace> frag_traces = detectTraces_(wmap, delta_im, ms2_noise, ms2_snr, ms2_minlen, ms2_msr, max_trace_len, ms2_split, &ms2_span, n_bands);
         // (compact frames already released inside materializeWindow) [par-Crit-3]
         #pragma omp critical
         {
           if (win_done == 0) writeLogInfo_("MS2 " + ms2_span); // [merged-trace]
-          writeLogInfo_("  window " + String(++win_done) + "/" + String(window_list.size()));
+          writeLogInfo_("  window " + StringUtils::toStr(++win_done) + "/" + StringUtils::toStr(window_list.size()));
         }
 
         frag_traces.erase(remove_if(frag_traces.begin(), frag_traces.end(), [](const Trace& t) {
@@ -1621,9 +1629,9 @@ registerIntOption_("trace:frame_aggregation_ms1_n", "<n>", 1, "[cross-frame] Sam
       if (tot > 0)
       {
         const char* lbl[9] = {"1","2","3","4","5","6-10","11-25","26-50","51+"};
-        String msg = "Fan-out histogram (precursors per fragment, before rp_max=" + String(rp_max) + " cap): ";
+        std::string msg = "Fan-out histogram (precursors per fragment, before rp_max=" + StringUtils::toStr(rp_max) + " cap): ";
         for (size_t b = 0; b < 9; ++b)
-          msg += String(lbl[b]) + "=" + String(fanout_hist[b]) + "(" + String((int)(1000.0 * fanout_hist[b] / tot) / 10.0) + "%) ";
+          msg += StringUtils::toStr(lbl[b]) + "=" + StringUtils::toStr(fanout_hist[b]) + "(" + StringUtils::toStr((int)(1000.0 * fanout_hist[b] / tot) / 10.0) + "%) ";
         writeLogInfo_(msg);
       }
     }
@@ -1716,8 +1724,8 @@ registerIntOption_("trace:frame_aggregation_ms1_n", "<n>", 1, "[cross-frame] Sam
         kept.push_back(std::move(all_out[best]));
         dropped[best] = 1;
       }
-      writeLogInfo_("Feature consolidation: " + String(all_out.size()) + " -> " + String(kept.size())
-                    + " spectra (" + String((int)(1000.0 * kept.size() / std::max<size_t>(all_out.size(), 1)) / 10.0)
+      writeLogInfo_("Feature consolidation: " + StringUtils::toStr(all_out.size()) + " -> " + StringUtils::toStr(kept.size())
+                    + " spectra (" + StringUtils::toStr((int)(1000.0 * kept.size() / std::max<size_t>(all_out.size(), 1)) / 10.0)
                     + "% kept)" + rss_());
       all_out.swap(kept);
     }
@@ -1727,7 +1735,7 @@ registerIntOption_("trace:frame_aggregation_ms1_n", "<n>", 1, "[cross-frame] Sam
     const Size n_out = out_exp.size();
     addDataProcessing_(out_exp, getProcessingInfo_(DataProcessing::DATA_PROCESSING));
     FileHandler().storeExperiment(out, out_exp, {FileTypes::MZML}, log_type_);
-    writeLogInfo_("Wrote " + String(n_out) + " pseudo-MS2 spectra to " + out);
+    writeLogInfo_("Wrote " + StringUtils::toStr(n_out) + " pseudo-MS2 spectra to " + out);
     return EXECUTION_OK;
   }
 };
