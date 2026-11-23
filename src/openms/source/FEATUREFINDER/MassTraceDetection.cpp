@@ -7,6 +7,7 @@
 // --------------------------------------------------------------------------
 
 #include <OpenMS/FEATUREFINDER/MassTraceDetection.h>
+#include <OpenMS/MATH/PortableMath.h>   // [DIAspeXtract xplat] the same exp/log bits on every platform
 
 #include <OpenMS/MATH/StatisticFunctions.h>
 
@@ -182,9 +183,9 @@ namespace OpenMS
 
     void updateWeightedSDEstimateRobust(const MassTrace::PeakType& p, const double& mean_t1, double& sd_t, double& last_weights_sum)
     {
-      double denom1 = std::log(last_weights_sum) + 2 * std::log(sd_t);
-      double denom2 = std::log(p.getIntensity()) + 2 * std::log(std::abs(p.getMZ() - mean_t1));
-      double denom = std::sqrt(std::exp(denom1) + std::exp(denom2));
+      double denom1 = pmath::log(last_weights_sum) + 2 * pmath::log(sd_t);   // [DIAspeXtract xplat]
+      double denom2 = pmath::log(p.getIntensity()) + 2 * pmath::log(std::abs(p.getMZ() - mean_t1));
+      double denom = std::sqrt(pmath::exp(denom1) + pmath::exp(denom2));
       double weights_sum = last_weights_sum + p.getIntensity();
       double tmp_sd = denom / std::sqrt(weights_sum);
 
