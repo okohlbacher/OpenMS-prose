@@ -1047,6 +1047,10 @@ namespace OpenMS
       // 1. Create m/z-sorted indices (needed for cluster expansion)
       mz_sorted_indices.resize(points.size());
       std::iota(mz_sorted_indices.begin(), mz_sorted_indices.end(), 0);
+      // [DIAspeXtract sorted] streamed frames arrive m/z-sorted: then the identity IS the (m/z, index) order the sort below
+      // returns (the comparator is a strict total order), so skip it
+      const bool mz_sorted_in = std::is_sorted(points.begin(), points.end(), [](const Point& x, const Point& y) { return x.mz < y.mz; });
+      if (!mz_sorted_in)
       std::sort(mz_sorted_indices.begin(), mz_sorted_indices.end(),
                 [&](OpenMS::Size a, OpenMS::Size b) {   // [DIAspeXtract ties] index breaks ties: STL-independent
                   return points[a].mz < points[b].mz || (points[a].mz == points[b].mz && a < b);
@@ -1078,6 +1082,30 @@ namespace OpenMS
 
       double ppm_factor = ppm_tolerance_cluster_ * 1e-6;
 
+      // [DIAspeXtract skip] The unused points as a doubly linked list over m/z rank: the neighbour walk below jumps to the
+      // nearest unused point instead of stepping over used ones one by one (O(run of used points) per probe on dense
+      // frames). Every point marked used is unlinked, so prv/nxt of a linked position are exactly the nearest unused
+      // positions on either side -- the ones the step-over walk reaches. Same clusters, same order of members.
+      static thread_local std::vector<OpenMS::SignedSize> prv, nxt;
+      const OpenMS::SignedSize n_pts = static_cast<OpenMS::SignedSize>(points.size());
+      if (prv.capacity() > 262144 && points.size() <= 262144) // [DIAspeXtract skip] the pools' kKeep cap
+      {
+        std::vector<OpenMS::SignedSize>().swap(prv);
+        std::vector<OpenMS::SignedSize>().swap(nxt);
+      }
+      prv.resize(points.size());
+      nxt.resize(points.size());
+      for (OpenMS::SignedSize i = 0; i < n_pts; ++i)
+      {
+        prv[i] = i - 1;
+        nxt[i] = i + 1; // n_pts: none to the right
+      }
+      auto unlink = [&](OpenMS::SignedSize p) {
+        const OpenMS::SignedSize a = prv[p], b = nxt[p];
+        if (a >= 0) nxt[a] = b;
+        if (b < n_pts) prv[b] = a;
+      };
+
       // --- Main Clustering Loop ---
       // Iterate through peaks in descending order of intensity to find seeds
       for (OpenMS::Size current_intensity_rank = 0; current_intensity_rank < points.size(); ++current_intensity_rank)
@@ -1104,18 +1132,19 @@ namespace OpenMS
         double cluster_im_max = points[seed_original_idx].im;
 
         // 7. Expand the cluster using m/z sorted neighbors (same logic as before)
-        OpenMS::Size seed_sorted_pos = original_to_sorted_pos[seed_original_idx];
-        OpenMS::SignedSize left_idx = static_cast<OpenMS::SignedSize>(seed_sorted_pos) - 1;
-        OpenMS::SignedSize right_idx = static_cast<OpenMS::SignedSize>(seed_sorted_pos) + 1;
+        const OpenMS::SignedSize seed_sorted_pos = static_cast<OpenMS::SignedSize>(original_to_sorted_pos[seed_original_idx]);
+        OpenMS::SignedSize left_idx = prv[seed_sorted_pos];   // [DIAspeXtract skip] nearest unused on each side
+        OpenMS::SignedSize right_idx = nxt[seed_sorted_pos];
+        unlink(seed_sorted_pos);
 
         bool changed = true;
         while (changed) {
           changed = false;
 
-          // Check left neighbor
+          // Check left neighbor ([DIAspeXtract skip] left_idx is always an unused point or -1)
           while (left_idx >= 0) {
             OpenMS::Size candidate_original_idx = mz_sorted_indices[left_idx];
-            if (!used[candidate_original_idx]) {
+            {
               const auto& candidate_point = points[candidate_original_idx];
               double potential_mz_min = std::min(cluster_mz_min, candidate_point.mz);
               double potential_mz_max = std::max(cluster_mz_max, candidate_point.mz); // Fixed: Use max for the max value
@@ -1134,22 +1163,22 @@ namespace OpenMS
                 cluster_mz_max = potential_mz_max; // Fixed: Update max value
                 cluster_im_min = potential_im_min;
                 cluster_im_max = potential_im_max;
-                left_idx--;
+                const OpenMS::SignedSize next_left = prv[left_idx];
+                unlink(left_idx);
+                left_idx = next_left;
                 changed = true;
                 break; // Added point, break inner while to re-evaluate from outer changed loop
               } else {
                 left_idx = -1; // Stop checking left this round
                 break;
               }
-            } else {
-              left_idx--; // Skip used point
             }
           }
 
-          // Check right neighbor
-          while (right_idx < static_cast<OpenMS::SignedSize>(points.size())) {
+          // Check right neighbor ([DIAspeXtract skip] right_idx is always an unused point or n_pts)
+          while (right_idx < n_pts) {
             OpenMS::Size candidate_original_idx = mz_sorted_indices[right_idx];
-            if (!used[candidate_original_idx]) {
+            {
               const auto& candidate_point = points[candidate_original_idx];
               double potential_mz_min = std::min(cluster_mz_min, candidate_point.mz); // Fixed: Use min
               double potential_mz_max = std::max(cluster_mz_max, candidate_point.mz);
@@ -1168,15 +1197,15 @@ namespace OpenMS
                 cluster_mz_max = potential_mz_max;
                 cluster_im_min = potential_im_min;
                 cluster_im_max = potential_im_max;
-                right_idx++;
+                const OpenMS::SignedSize next_right = nxt[right_idx];
+                unlink(right_idx);
+                right_idx = next_right;
                 changed = true;
                 break; // Added point, break inner while to re-evaluate from outer changed loop
               } else {
-                right_idx = points.size(); // Stop checking right this round
+                right_idx = n_pts; // Stop checking right this round
                 break;
               }
-            } else {
-              right_idx++; // Skip used point
             }
           }
         } // End cluster expansion (while changed)
