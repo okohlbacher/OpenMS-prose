@@ -158,6 +158,7 @@ private:
 
     double min_fwhm_;
     double max_fwhm_;
+    double scan_time_ = 0.0;   ///< [DIAspeXtract] fixed scan time for the smoothing window; 0 = per trace
 
     /// Type of width filtering
     std::string pw_filtering_;
