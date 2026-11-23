@@ -14,8 +14,10 @@
 #include <cstdint>
 #include <functional>
 #include <limits>
+#include <map>
 #include <memory>
 #include <string>
+#include <vector>
 
 class TimsDataHandle;
 
@@ -245,6 +247,14 @@ namespace OpenMS
       double isotopic_prefilter_tol_ppm = 50.0;  ///< ppm tolerance for isotopic-partner matching (broad by design — survives per-scan calibration jitter; 50 ppm @ m/z 1000 = 0.05 Da).
 
       int dia_ms2_n_neighbors = 0;  ///< DIA MS2 frame aggregation: number of adjacent frames on each side (0 = no RT aggregation, 1 = 3-frame sum, 2 = 5-frame sum). Kept at 0 by default so no cross-RT summing occurs. HillBased MS2 centroiding can still run at 0 using the IM scans within each frame; positive values aggregate neighboring frames before optional denoising/centroiding. Set to 1/2 with algo=off for raw RT-summed export.
+      /// [DIAspeXtract] Stream only the DIA MS2 frames whose time lies in [dia_ms2_rt_lo, dia_ms2_rt_hi)
+      /// (half-open, seconds; the defaults select every frame; lo > hi selects none -- an MS1-only
+      /// pass that still exports the frame table). Frames outside the range are neither decoded nor
+      /// emitted; everything about a selected frame is unchanged, so a caller that reads the run as
+      /// several ranges sees, per frame, exactly what one whole-run call emits. (rt_min_sec/rt_max_sec
+      /// are inclusive at both ends and drop MS1 frames too, so ranges cut there would share frames.)
+      double dia_ms2_rt_lo = -std::numeric_limits<double>::infinity();
+      double dia_ms2_rt_hi = std::numeric_limits<double>::infinity();
       int dia_ms2_min_support = 1;  ///< DIA MS2 denoising: minimum occupied neighbors in 3x3 (mz x IM) grid to retain a point (center excluded)
       bool dia_ms2_centroid = false; ///< DIA MS2 2D peak picking: apply Gaussian smoothing + local maxima detection to produce IM_CENTROIDED spectra
 
@@ -319,6 +329,24 @@ namespace OpenMS
       as load() requires; '__MACOSX' directories are ignored. TDF takes precedence over TSF, and TSF
       over BAF, if the files of several formats are present.
     */
+    /// [DIAspeXtract] Which TOF->m/z calibration the most recent load used:
+    /// "tdf_table_modeltype1" | "bruker_sdk" | "legacy_chord_APPROXIMATE" | "unset".
+    /// Exported from libOpenMS on purpose: a header-inline static would be duplicated across the
+    /// DSO boundary (OpenMS builds with hidden visibility), so the caller would read its own copy
+    /// and always see "unset". Covers BOTH the load() and the streaming paths.
+    static const std::string& lastMzCalibration();
+
+    /// [DIAspeXtract] The DIA frame table of the most recent loadDIAStreaming(): per window group,
+    /// its MS2 frames (vendor id, time, raw peak count) in the order the streaming loop emits them,
+    /// and the isolation windows in table order. `time` is the double the emitted spectra carry as
+    /// RT, so a consumer can freeze every window's frame table from metadata and pad the frames
+    /// the loop skips (num_peaks == 0, or an empty ion-mobility slice) without re-reading the tdf.
+    /// Exported from libOpenMS for the same DSO reason as lastMzCalibration().
+    struct DIAFrameRow { uint32_t frame_id; double time; uint32_t num_peaks; };
+    struct DIAWindowRow { int window_group; double mz_center, mz_width, im_lower, im_upper; };
+    static const std::map<int, std::vector<DIAFrameRow>>& lastDIAFrameTable();
+    static const std::vector<DIAWindowRow>& lastDIAWindows();
+
     static DataFormat detectFormat(const std::string& path);
 
     /**

@@ -141,6 +141,7 @@ namespace OpenMS
     int sgolay_polynomial_order_{3};
     double ppm_tolerance_cluster_{50.0};
     double im_tolerance_cluster_{0.1};
+    std::string mz_mode_{"weighted"};   // [DIAspeXtract pick-mz] weighted | seed | top3
 
     double ppm_tolerance_elution_{50.0};
 
