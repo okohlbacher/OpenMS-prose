@@ -1514,7 +1514,7 @@ RescoreOutput Percolator::score_(const RescoreInput& input,
   // shifted instead of failing (Scores::normalizeScores); the q-values and PEPs do not depend on that scale.
   P::Globals::getInstance()->setNoTerminate(true);
 
-  P::Scores all_scores(/*usePi0=*/use_pi0);
+  P::Scores all_scores(/*usePi0=*/use_pi0 && std::getenv("PROSE_EXP_REPORT_WITHOUT_PI0") == nullptr); // EXPERIMENT
   impl_->second_pass_psms.reserve(n_rows);
 
   for (size_t i = 0; i < n_rows; ++i)
@@ -2246,6 +2246,8 @@ RescoreOutput Percolator::rescore(const RescoreInput& input)
       all_scores.normalizeScores(selection_fdr, avg_weights);
     }
 
+    // EXPERIMENT (not for upstream): train with the run's use_pi0, report q-values and PEPs with pi0 = 1
+    if (std::getenv("PROSE_EXP_REPORT_WITHOUT_PI0") != nullptr) { all_scores.setUsePi0(false); }
     if (impl_->post_processing_tdc)
     {
       // (the sorts run on the threads of the vendored code, OpenMPThreads.h)
