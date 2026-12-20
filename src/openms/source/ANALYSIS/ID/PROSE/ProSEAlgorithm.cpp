@@ -756,18 +756,26 @@ namespace OpenMS
     defaults_.setValue("calibration:enabled", "false",
       "Measure the mass error of the run and search with windows derived from it: a fast calibration pass on the most "
       "intense spectra (calibration:subset_ratio), searched with at least 20 ppm (in Da: twice the configured window, up "
-      "to 0.5 Da) precursor and fragment windows (the configured ones if wider) so the error is measured and not censored, takes the offset (median) and the "
+      "to 0.5 Da) precursor and fragment windows (or wider configured search or calibration windows) so the error is measured and not censored, takes the offset (median) and the "
       "spread (robust standard deviation, 1.4826 * MAD) of the signed mass errors of its confident PSMs; the main search "
       "then uses the fragment tolerance |median| + k sigma (calibration:sigma_factor k) within "
       "[calibration:min_fragment_tolerance, the configured tolerance], and the precursor window [median - k sigma, "
       "median + k sigma] only with calibration:precursor_sigma_factor k > 0 (by default the precursor errors are "
-      "measured and reported, the configured window kept): the configured tolerances are the widest windows searched. "
+      "measured and reported, the configured window kept): the final search never exceeds the configured tolerances. "
       "The pass takes its spectra per tenth of the run; a window that covers less than 98 % of the calibration PSMs "
       "(precursor; heavy tails or a mass offset that changes over the run) or 95 % of their matched fragment peaks "
       "(fragment) is not trusted, and the configured tolerance is kept with a warning. "
       "The fragment index is not rebuilt, only the query-time tolerances change. With too few PSMs "
       "(calibration:min_psms) the configured tolerances are used. 'false' searches with the configured tolerances as given.");
     defaults_.setValidStrings("calibration:enabled", {"true", "false"});
+    defaults_.setValue("calibration:precursor_window", 0.0,
+      "Minimum precursor half-window for the calibration pass only, in precursor:mass_tolerance_unit. "
+      "0 keeps the automatic window. Increase for large offsets. Wider windows admit more chance matches.");
+    defaults_.setMinFloat("calibration:precursor_window", 0.0);
+    defaults_.setValue("calibration:fragment_window", 0.0,
+      "Minimum fragment half-window for the calibration pass only, in fragment:mass_tolerance_unit. "
+      "0 keeps the automatic window. Increase for large offsets. Wider windows admit more chance matches.");
+    defaults_.setMinFloat("calibration:fragment_window", 0.0);
     defaults_.setValue("calibration:subset_ratio", 0.1,
       "Fraction of spectra (by TIC, highest first) used for the calibration pass (0.0-1.0).");
     defaults_.setMinFloat("calibration:subset_ratio", 0.01);
@@ -1169,6 +1177,8 @@ namespace OpenMS
     chimeric_enabled_ = param_.getValue("chimeric:enabled").toBool();
 
     calibration_enabled_ = param_.getValue("calibration:enabled") == "true";
+    calibration_precursor_window_ = param_.getValue("calibration:precursor_window");
+    calibration_fragment_window_ = param_.getValue("calibration:fragment_window");
     calibration_subset_ratio_ = param_.getValue("calibration:subset_ratio");
     calibration_min_psms_ = param_.getValue("calibration:min_psms");
     calibration_sigma_factor_ = param_.getValue("calibration:sigma_factor");

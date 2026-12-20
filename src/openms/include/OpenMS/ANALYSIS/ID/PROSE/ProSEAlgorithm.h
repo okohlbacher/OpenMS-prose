@@ -1456,8 +1456,8 @@ class OPENMS_DLLAPI ProSEAlgorithm :
     /// restricted to the peptides in the precursor windows of the calibration pass (calibrationPassWindow_())
     void buildFragmentIndex_(SearchContext& ctx, const Param& params, const std::function<const PeakMap*(Size)>& searched_spectra) const;
 
-    /// The window the calibration pass searches with, from the @p configured one (ppm or Da)
-    static double calibrationPassWindow_(double configured, bool ppm);
+    /// Calibration-only half-window in the configured unit, optionally widened by the user.
+    static double calibrationPassWindow_(double configured, bool ppm, double minimum = 0.0);
 
     /// The measured mass error |offset| + 4 sigma: the range that holds practically all correct matches
     static double measuredError_(double offset, double sigma);
@@ -1825,6 +1825,8 @@ class OPENMS_DLLAPI ProSEAlgorithm :
     Size database_chunk_size_{0};  ///< 0 = disabled; >0 = chunk DB into groups of this many proteins
 
     bool calibration_enabled_{false};
+    double calibration_precursor_window_{0.0};
+    double calibration_fragment_window_{0.0};
     double calibration_subset_ratio_{0.1};
     bool chimeric_enabled_{false};       ///< chimeric:enabled: also search the precursors co-isolated with the selected one
     Size calibration_min_psms_{50};

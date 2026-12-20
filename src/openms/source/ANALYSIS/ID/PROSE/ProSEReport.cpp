@@ -906,9 +906,15 @@ namespace OpenMS
     // The pass searches with windows wide enough to measure the error (calibrationPassWindow_(); the windows of the main
     // search are derived from the measurement below and never exceed the configured ones). Query-time parameters of the
     // index only, restored on exit.
-    const double pass_lower = calibrationPassWindow_(precursor_mass_tolerance_lower_, precursor_ppm);
-    const double pass_upper = calibrationPassWindow_(precursor_mass_tolerance_upper_, precursor_ppm);
-    const double pass_fragment = calibrationPassWindow_(fragment_mass_tolerance_, fragment_mass_tolerance_unit_ppm);
+    const double pass_lower = calibrationPassWindow_(precursor_mass_tolerance_lower_, precursor_ppm, calibration_precursor_window_);
+    const double pass_upper = calibrationPassWindow_(precursor_mass_tolerance_upper_, precursor_ppm, calibration_precursor_window_);
+    const double pass_fragment = calibrationPassWindow_(fragment_mass_tolerance_, fragment_mass_tolerance_unit_ppm, calibration_fragment_window_);
+    // A Gaussian centred on zero suppresses the shifted peaks this pass is trying to find.
+    // Score the explicitly widened fragment pass with HyperScore, then restore mass weighting
+    // for the main search on corrected spectra. Preserve the usual score for default windows.
+    const bool widened = pass_fragment > calibrationPassWindow_(fragment_mass_tolerance_, fragment_mass_tolerance_unit_ppm);
+    const bool weight_calibration = mass_accuracy_score_ && !widened;
+    const Size min_ions = static_cast<int>(param_.getValue("fragment:min_matched_ions"));
     // calibration:recalibrate curve: an error that varies with m/z by more than the pass window is cut off by it, so
     // every peak within 150 ppm of a fragment is collected and the peaks near the fitted curve are kept (below)
     const bool curve = calibration_recalibrate_ == "curve" && fragment_mass_tolerance_unit_ppm && query_spectra != nullptr;
@@ -1084,7 +1090,7 @@ namespace OpenMS
             ? fragment_index.reconstructRealizedSubSequence(peptide, db, sms.realized_length_, sms.subset_bitmask_)
             : fragment_index.reconstructModifiedSequence(peptide, db);
 
-          // The calibration PSMs are selected with the search's own score (upstream 825c33bb). The mass-accuracy score
+          // By default the calibration PSMs use the search's own score. The mass-accuracy score
           // favours PSMs with small fragment errors, so it narrows the fragment tolerance estimated from them below
           // (2-10% narrower than with HyperScore on 12 of 14 ppm runs); selecting by HyperScore instead did not
           // change the yield measurably.
@@ -1094,7 +1100,7 @@ namespace OpenMS
           double score;
           if (tsg.getIonSeriesSpectrum(theo, theo_ion_series, seq, 1, scoringMaxCharge_(sms.precursor_charge_)))
           {
-            score = mass_accuracy_score_
+            score = weight_calibration
               ? HyperScore::computeMassAccuracy(pass_fragment, fragment_mass_tolerance_unit_ppm, spec, theo, theo_ion_series, mass_error_sd_ppm_, detail)
               : HyperScore::computeWithDetail(pass_fragment, fragment_mass_tolerance_unit_ppm, spec, theo, theo_ion_series, detail);
           }
@@ -1103,7 +1109,7 @@ namespace OpenMS
             theo.clear(false); // peaks and data arrays; getSpectrum appends, its output is sorted with add_metainfo=true
             theo.getPrecursors().clear(); // (clear(false) keeps the meta data; getSpectrum() appends a precursor per call)
             tsg.getSpectrum(theo, seq, 1, scoringMaxCharge_(sms.precursor_charge_));
-            score = mass_accuracy_score_
+            score = weight_calibration
               ? HyperScore::computeMassAccuracy(pass_fragment, fragment_mass_tolerance_unit_ppm, spec, theo, mass_error_sd_ppm_, detail)
               : HyperScore::computeWithDetail(pass_fragment, fragment_mass_tolerance_unit_ppm, spec, theo, detail);
           }
@@ -1154,6 +1160,25 @@ namespace OpenMS
         // at hand (a deisotoped peak has the m/z of the singly charged ion)
         matchedFragmentErrors(curve ? measured : spec, theo, collect_fragment, fragment_mass_tolerance_unit_ppm, frag_errors, &frag_mzs, curve);
 
+        // A wide window also finds unrelated peaks. For an offset model, require enough
+        // fragment matches to fit in one translated final window before using this PSM
+        // to estimate either offset. Precursor and fragment offsets can still differ.
+        if (widened && calibration_recalibrate_ == "offset" && min_ions > 0)
+        {
+          auto sorted = frag_errors;
+          std::sort(sorted.begin(), sorted.end());
+          bool consistent = false;
+          for (Size end = min_ions; end <= sorted.size(); ++end)
+          {
+            if (sorted[end - 1] - sorted[end - min_ions] <= 2.0 * fragment_mass_tolerance_)
+            {
+              consistent = true;
+              break;
+            }
+          }
+          if (!consistent) continue;
+        }
+
         const bool decoy = !decoy_string.empty() && best_protein < db.size()
           && (decoy_is_prefix ? StringUtils::hasPrefix(db[best_protein].identifier, decoy_string)
                               : StringUtils::hasSuffix(db[best_protein].identifier, decoy_string));
@@ -1183,6 +1208,45 @@ namespace OpenMS
       if (keep >= calibration_min_psms_ && keep < cal_hits.size())
       {
         cal_hits.resize(keep);
+      }
+
+      // When the pilot spans many final windows, even the better-scoring half can
+      // contain a majority of unrelated precursor masses. Locate the densest interval
+      // one search window wide, independently of the fragment shift. Keep a margin
+      // for drift before fitting the usual RT-dependent offsets. Do not select by
+      // target/decoy status or change the order in which hits enter the fit.
+      const double width = precursor_mass_tolerance_lower_ + precursor_mass_tolerance_upper_;
+      const double span = pass_lower + pass_upper;
+      if (calibration_recalibrate_ == "offset" && calibration_precursor_window_ > 0.0 &&
+          width > 0.0 && span >= 4.0 * width && !cal_hits.empty())
+      {
+        vector<double> errors;
+        errors.reserve(cal_hits.size());
+        for (const auto& h : cal_hits) errors.push_back(h.prec_error);
+        std::sort(errors.begin(), errors.end());
+        Size best = 0, count = 0;
+        for (Size first = 0, last = 0; last < errors.size(); ++last)
+        {
+          while (errors[last] - errors[first] > width) ++first;
+          if (last + 1 - first > count)
+          {
+            best = first;
+            count = last + 1 - first;
+          }
+        }
+        // Require at least twice the support expected for uniformly scattered errors.
+        if (count < calibration_min_psms_ || count < 2.0 * errors.size() * width / span)
+        {
+          OPENMS_LOG_WARN << "[ProSE] Calibration: no supported precursor offset in the wide pass, using configured tolerances." << std::endl;
+          return result;
+        }
+        const double center = (errors[best] + errors[best + count - 1]) / 2.0;
+        OPENMS_LOG_INFO << "[ProSE] Calibration: precursor cluster near " << center << " " << precursor_mass_tolerance_unit_
+                        << " (" << count << " of " << errors.size() << " PSMs in one search window)." << std::endl;
+        cal_hits.erase(std::remove_if(cal_hits.begin(), cal_hits.end(), [center, width](const CalHit& h)
+        {
+          return std::abs(h.prec_error - center) > width;
+        }), cal_hits.end());
       }
 
       // The hits the pass window delivers: the signed error e = observed - theoretical lies in [-upper, +lower] (the

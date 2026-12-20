@@ -4027,6 +4027,76 @@ START_SECTION(([EXTRA] calibration windows are median +/- k sigma of the errors,
 }
 END_SECTION
 
+START_SECTION(([EXTRA] wide calibration windows recover shifted spectra without widening the final search))
+{
+  const auto original = build_calibration_spectra_(vector<double>(12, -380.0), false, -395.0);
+  auto db = calibration_fasta_db_();
+  ProSEAlgorithm_test algo;
+  configure_calibration_params_(algo, 20.0, 20.0, 3);
+  Param p = algo.getParameters();
+  // The synthetic spectra were generated from unmodified peptides, including cysteines.
+  p.setValue("modifications:fixed", vector<string>{});
+  p.setValue("modifications:variable", vector<string>{});
+  p.setValue("calibration:recalibrate", "offset");
+  p.setValue("calibration:precursor_sigma_factor", 0.0);
+  vector<ProteinIdentification> proteins;
+  PeptideIdentificationList ids;
+  // Only the combination reaches both the true peptide and its fragments.
+  for (const double precursor : {0.0, 500.0})
+  {
+    for (const double fragment : {0.0, 500.0})
+    {
+      PeakMap spectra = original;
+      proteins.clear();
+      ids.clear();
+      p.setValue("calibration:precursor_window", precursor);
+      p.setValue("calibration:fragment_window", fragment);
+      algo.setParameters(p);
+      TEST_EQUAL(algo.search(spectra, db, proteins, ids) == ProSEAlgorithm::ExitCodes::EXECUTION_OK, true)
+      const auto& cal = algo.last_calibration_result_;
+      if (precursor == 0.0 || fragment == 0.0)
+      {
+        TEST_EQUAL(cal.success, false)
+        continue;
+      }
+      TEST_EQUAL(cal.success, true)
+      TEST_EQUAL(cal.recalibrated(), true)
+      TEST_EQUAL(std::abs(cal.precursor_raw_shift + 380.0) < 1.0, true)
+      TEST_EQUAL(std::abs(cal.fragment_raw_shift + 395.0) < 1.0, true)
+      TEST_EQUAL(cal.fragment_tolerance <= 20.0, true)
+      TEST_REAL_SIMILAR(cal.cal_lower, 20.0)
+      TEST_REAL_SIMILAR(cal.cal_upper, 20.0)
+      TEST_EQUAL(ids.size(), original.size())
+    }
+  }
+  // The wide pass can see this last peptide, but it is 100 ppm off after
+  // correction. It must not be identified by the final search.
+  auto shifts = vector<double>(12, -380.0);
+  shifts.back() += 100.0;
+  auto outlier = build_calibration_spectra_(shifts, false, -395.0);
+  proteins.clear();
+  ids.clear();
+  TEST_EQUAL(algo.search(outlier, db, proteins, ids) == ProSEAlgorithm::ExitCodes::EXECUTION_OK, true)
+  TEST_EQUAL(algo.last_calibration_result_.success, true)
+  TEST_EQUAL(ids.size() + 1, outlier.size())
+  for (const auto& id : ids)
+  {
+    TEST_EQUAL(static_cast<Size>(static_cast<int>(id.getMetaValue("scan_index"))) + 1 < outlier.size(), true)
+  }
+  // Plenty of fragment evidence alone must not invent a precursor correction.
+  for (Size i = 0; i < shifts.size(); ++i) shifts[i] = -440.0 + 80.0 * i;
+  auto dispersed = build_calibration_spectra_(shifts, false, -395.0);
+  proteins.clear();
+  ids.clear();
+  TEST_EQUAL(algo.search(dispersed, db, proteins, ids) == ProSEAlgorithm::ExitCodes::EXECUTION_OK, true)
+  TEST_EQUAL(algo.last_calibration_result_.success, false)
+  TEST_EQUAL(ids.empty(), true)
+
+  TEST_REAL_SIMILAR(ProSEAlgorithm_test::calibrationPassWindow_(30.0, true, 10.0), 30.0)
+  TEST_REAL_SIMILAR(ProSEAlgorithm_test::calibrationPassWindow_(0.02, false, 0.15), 0.15)
+}
+END_SECTION
+
 START_SECTION(([EXTRA] calibration pass windows: at least 20 ppm; in Da twice the configured window, up to 0.5 Da))
 {
   TEST_REAL_SIMILAR(ProSEAlgorithm_test::calibrationPassWindow_(10.0, true), 20.0)

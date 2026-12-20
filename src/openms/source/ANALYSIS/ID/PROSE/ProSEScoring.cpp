@@ -812,13 +812,13 @@ namespace OpenMS
     return std::fabs(offset) + 4.0 * sigma;
   }
 
-  double ProSEAlgorithm::calibrationPassWindow_(double configured, bool ppm)
+  double ProSEAlgorithm::calibrationPassWindow_(double configured, bool ppm, double minimum)
   {
     // At least 20 ppm, which measures an error of up to about 20 ppm without censoring it. In Da at least twice the
     // configured window, up to 0.5 Da: a fixed 0.5 Da would search high-resolution MS2 configured at 0.02 Da 25 times
     // wider, with more chance matches among the PSMs the error is measured from; ion-trap windows (0.25 Da or more)
     // get 0.5 Da as before. The configured window if wider.
-    return std::max(configured, ppm ? 20.0 : std::min(0.5, 2.0 * configured));
+    return std::max({configured, minimum, ppm ? 20.0 : std::min(0.5, 2.0 * configured)});
   }
 
   void ProSEAlgorithm::buildFragmentIndex_(SearchContext& ctx, const Param& params,
@@ -838,9 +838,9 @@ namespace OpenMS
     const bool ppm = precursor_mass_tolerance_unit_ == "ppm";
     const bool offset = calibration_recalibrate_ == "offset" || calibration_recalibrate_ == "curve"; // (curve: the precursor model is the offset)
     Param pass = params;
-    pass.setValue("precursor:mass_tolerance_lower", calibrationPassWindow_(precursor_mass_tolerance_lower_, ppm)
+    pass.setValue("precursor:mass_tolerance_lower", calibrationPassWindow_(precursor_mass_tolerance_lower_, ppm, calibration_precursor_window_)
                                                     + (offset ? precursor_mass_tolerance_lower_ : 0.0));
-    pass.setValue("precursor:mass_tolerance_upper", calibrationPassWindow_(precursor_mass_tolerance_upper_, ppm)
+    pass.setValue("precursor:mass_tolerance_upper", calibrationPassWindow_(precursor_mass_tolerance_upper_, ppm, calibration_precursor_window_)
                                                     + (offset ? precursor_mass_tolerance_upper_ : 0.0));
     ctx.fragment_index.setParameters(pass);
     ctx.fragment_index.build(ctx.db, searched_spectra);
